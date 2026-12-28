@@ -100,7 +100,111 @@
     return Array.from({ length: cells }, (_, i) => dayKey(new Date(year, month, 1 - lead + i)));
   }
 
+  // ---- 保存データの検証・変更時刻・結合（バックアップと同期で使う） ----
+
+  const TOMBSTONE_MS = 180 * 86400000;
+  const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const time = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 64;
+  const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    && new Date(`${v}T00:00Z`).toJSON()?.slice(0, 10) === v;
+
+  function cleanBee(bee) {
+    if (!isObject(bee) || !(bee.level >= 1 && bee.level <= MAX_LEVEL)) return null;
+    return { level: Math.round(bee.level), day: isDay(bee.day) ? bee.day : null };
+  }
+
+  function uniqueById(list) {
+    return [...new Map(list.map((x) => [x.id, x])).values()];
+  }
+
+  /** 外から来たデータを決まった形にそろえる。WorkShift のデータでなければ null */
+  function normalize(data) {
+    if (!isObject(data) || !Array.isArray(data.tasks) || !Array.isArray(data.labels)) return null;
+
+    const labels = uniqueById(data.labels.filter((l) => isObject(l) && isId(l.id) && text(l.name, 20)).map((l) => ({
+      id: l.id,
+      name: text(l.name, 20),
+      color: /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#5b6b7d',
+      updated: time(l.updated),
+    })));
+    if (!labels.some((l) => l.id === DONE)) labels.unshift({ id: DONE, name: '完了', color: '#4b8b1d', updated: 0 });
+    const known = new Set(labels.map((l) => l.id));
+
+    const tasks = uniqueById(data.tasks.filter((t) => isObject(t) && isId(t.id) && text(t.title, 100)).map((t) => ({
+      id: t.id,
+      title: text(t.title, 100),
+      content: text(t.content, 2000),
+      scope: text(t.scope, 200),
+      place: text(t.place, 500),
+      due: isDay(t.due) ? t.due : '',
+      labels: Array.isArray(t.labels) ? [...new Set(t.labels)].filter((id) => known.has(id)) : [],
+      touched: isDay(t.touched) ? t.touched : dayKey(new Date(time(t.createdAt) || Date.now())),
+      createdAt: time(t.createdAt),
+      doneAt: time(t.doneAt) || null,
+      bee: cleanBee(t.bee),
+      updated: time(t.updated),
+    })));
+
+    const deleted = {};
+    if (isObject(data.deleted)) {
+      for (const [id, at] of Object.entries(data.deleted)) if (isId(id) && time(at)) deleted[id] = at;
+    }
+    const bee = cleanBee(data.bee) || { level: 4, day: null };
+    return { tasks, labels, bee: { ...bee, updated: time(data.bee && data.bee.updated) }, deleted };
+  }
+
+  /** prev から next への変更に時刻を付け、消えたものを deleted に記録する */
+  function stamp(prev, changed, now) {
+    const next = normalize(changed);
+    const same = (a, b) => JSON.stringify({ ...a, updated: 0 }) === JSON.stringify({ ...b, updated: 0 });
+    const deleted = { ...prev.deleted };
+    const mark = (before, after) => {
+      const old = new Map(before.map((x) => [x.id, x]));
+      const kept = after.map((x) => {
+        const was = old.get(x.id);
+        old.delete(x.id);
+        if (was && same(was, x)) return was;
+        const at = Math.max(now, (was ? was.updated : 0) + 1, (deleted[x.id] || 0) + 1);
+        delete deleted[x.id];
+        return { ...x, updated: at };
+      });
+      for (const [id, was] of old) deleted[id] = Math.max(now, was.updated + 1);
+      return kept;
+    };
+    const tasks = mark(prev.tasks, next.tasks);
+    const labels = mark(prev.labels, next.labels);
+    const bee = same(prev.bee, next.bee) ? prev.bee
+      : { ...next.bee, updated: Math.max(now, (prev.bee.updated || 0) + 1) };
+    for (const id of Object.keys(deleted)) if (now - deleted[id] > TOMBSTONE_MS) delete deleted[id];
+    return normalize({ tasks, labels, bee, deleted });
+  }
+
+  /** 2台分のデータを結合する。同じものは新しい変更を優先し、並びは remote に合わせる */
+  function merge(local, remote) {
+    const deleted = { ...remote.deleted };
+    for (const [id, at] of Object.entries(local.deleted)) deleted[id] = Math.max(at, deleted[id] || 0);
+    const join = (mine, theirs) => {
+      const all = new Map(theirs.map((x) => [x.id, x]));
+      for (const x of mine) if (!all.has(x.id) || x.updated > all.get(x.id).updated) all.set(x.id, x);
+      return [...all.values()].filter((x) => {
+        if (deleted[x.id] === undefined) return true;
+        if (deleted[x.id] >= x.updated) return false;
+        delete deleted[x.id];
+        return true;
+      });
+    };
+    return normalize({
+      tasks: join(local.tasks, remote.tasks),
+      labels: join(local.labels, remote.labels),
+      bee: local.bee.updated > remote.bee.updated ? local.bee : remote.bee,
+      deleted,
+    });
+  }
+
   const api = {
+    normalize, stamp, merge,
     DONE, MAX_LEVEL, WILT_DAYS, dayKey, daysBetween, heat, dueText,
     beeLevel, careBee, isDone, taskBeeLevel, careTask, doneDay, doneTasks, visibleTasks, monthDays,
   };

@@ -7,12 +7,16 @@
   <meta name="description" content="ミツバチと一緒に進めるやることリスト">
   <meta name="theme-color" content="#f3f6fa">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%231f3d5c'/%3E%3Cpath d='M10 21l7 7 14-15' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header class="top">
     <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10"/><path d="M10 21l7 7 14-15"/></svg>
     <h1>WorkShift</h1>
+    <span id="sync-badge" class="count" role="status"></span>
+    <button type="button" class="btn btn-small" id="open-settings">設定</button>
   </header>
 
   <main class="layout">
@@ -99,6 +103,73 @@
     <div class="actions"><button type="button" class="btn btn-main" data-close>閉じる</button></div>
   </dialog>
 
+  <dialog id="settings-dialog" aria-labelledby="settings-heading">
+    <h2 id="settings-heading">設定</h2>
+
+    <section class="setting">
+      <h3>端末間の同期</h3>
+      <form id="account-form">
+        <p>ログインすると、同じやることをPCとスマホで見られます。この端末のやることは、ログインしたアカウントに合わさります。</p>
+        <label class="field"><span>ログインID</span>
+          <input name="name" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_\-]+" title="半角の英数字と _ -" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="半角の英数字 3文字以上"></label>
+        <label class="field"><span>パスワード</span>
+          <input name="password" type="password" required minlength="10" maxlength="200" autocomplete="current-password" placeholder="10文字以上"></label>
+        <p class="note">パスワードを忘れると再設定できません。パスワード管理アプリなどに控えてください。</p>
+        <div class="actions">
+          <button type="submit" class="btn btn-quiet" value="signup">新しく登録</button>
+          <button type="submit" class="btn btn-main" id="login" value="login">ログイン</button>
+        </div>
+      </form>
+      <div id="account" hidden>
+        <p><strong id="account-name"></strong> でログインしています。</p>
+        <div class="actions">
+          <button type="button" class="btn btn-danger" id="account-delete">アカウントを削除</button>
+          <button type="button" class="btn btn-quiet" id="logout">ログアウト</button>
+          <button type="button" class="btn btn-main" id="sync-now">今すぐ同期</button>
+        </div>
+      </div>
+      <p id="sync-message" class="message" role="status"></p>
+    </section>
+
+    <section class="setting">
+      <h3>期限の通知</h3>
+      <p id="push-note"></p>
+      <div id="push-controls">
+        <label class="field"><span>届く時間</span><select id="push-hour"></select></label>
+        <div class="actions">
+          <button type="button" class="btn btn-danger" id="push-off">オフにする</button>
+          <button type="button" class="btn btn-quiet" id="push-test">テスト通知を送る</button>
+          <button type="button" class="btn btn-main" id="push-on"></button>
+        </div>
+      </div>
+      <p id="push-message" class="message" role="status"></p>
+    </section>
+
+    <section class="setting">
+      <h3>バックアップ</h3>
+      <p>やること・ラベル・ミツバチの状態をファイルに保存し、あとから戻せます。</p>
+      <div class="actions">
+        <button type="button" class="btn btn-quiet" id="import">読み込む</button>
+        <button type="button" class="btn btn-main" id="export">書き出す</button>
+      </div>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <p id="backup-message" class="message" role="status"></p>
+    </section>
+
+    <div class="actions"><button type="button" class="btn btn-quiet" data-close>閉じる</button></div>
+  </dialog>
+
+  <dialog id="import-dialog" aria-labelledby="import-heading" aria-describedby="import-text">
+    <h2 id="import-heading">バックアップを読み込みますか？</h2>
+    <p id="import-text"></p>
+    <p class="note">「足りない分を追加」は今のデータを変えず、ないものだけを加えます。「すべて置き換える」は今のデータを消して、バックアップの状態に戻します。</p>
+    <div class="actions wrap">
+      <button type="button" class="btn btn-quiet" data-close autofocus>キャンセル</button>
+      <button type="button" class="btn btn-delete" id="import-replace">すべて置き換える</button>
+      <button type="button" class="btn btn-main" id="import-add">足りない分を追加</button>
+    </div>
+  </dialog>
+
   <dialog id="confirm-dialog" role="alertdialog" aria-labelledby="confirm-heading" aria-describedby="confirm-text">
     <h2 id="confirm-heading"></h2>
     <p id="confirm-text"></p>
@@ -110,8 +181,10 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <script src="js/config.js"></script>
   <script src="js/logic.js"></script>
   <script src="js/bee.js"></script>
+  <script src="js/sync.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -33,12 +33,12 @@
 
   // ---- データ ----
 
-  const emptyState = () => ({ tasks: [], labels: DEFAULT_LABELS, bee: { level: 4, day: null } });
+  const emptyState = () => L.normalize({ tasks: [], labels: DEFAULT_LABELS });
 
   function load() {
     try {
-      const data = JSON.parse(localStorage.getItem(KEY));
-      if (data && Array.isArray(data.tasks) && Array.isArray(data.labels) && data.bee) return data;
+      const data = L.normalize(JSON.parse(localStorage.getItem(KEY)));
+      if (data) return data;
     } catch (e) {
       console.error('保存データを読み込めませんでした', e);
     }
@@ -59,7 +59,14 @@
   const TABS = ['list', 'calendar', 'done'];
   const today = () => L.dayKey(new Date());
 
+  /** 利用者の操作による変更。変更時刻を付けて保存し、ログイン中なら同期する */
   function commit(next) {
+    const saved = store(L.stamp(state, next, Date.now()));
+    sync.schedule();
+    return saved;
+  }
+
+  function store(next) {
     state = next;
     $('toast').hidden = true; // 後の変更まで巻き戻さないよう、前の「元に戻す」は無効にする
     let saved = true;
@@ -504,7 +511,9 @@
     if (picked.includes(L.DONE)) doneAt = editing && L.isDone(editing) ? editing.doneAt : Date.now();
     const patch = { ...values, labels: picked, doneAt, ...L.careTask(editing || { touched: today() }, today()) };
     const tasks = editing
-      ? replaceTask(editing.id, patch)
+      ? (state.tasks.some((t) => t.id === editing.id)
+        ? replaceTask(editing.id, patch)
+        : [...state.tasks, { ...editing, ...patch }]) // 編集中に別の端末で削除されていた場合
       : [...state.tasks, { id: newId(), createdAt: Date.now(), ...patch }];
     $('task-dialog').close();
     commitWithUndo({ ...state, tasks, bee: L.careBee(state.bee, today()) },
@@ -544,7 +553,6 @@
     commit({
       ...state,
       labels: state.labels.filter((l) => l.id !== label.id),
-      tasks: state.tasks.map((t) => ({ ...t, labels: t.labels.filter((id) => id !== label.id) })),
     });
     renderLabelList();
     labelForm.elements.name.focus();
@@ -569,7 +577,121 @@
     input.focus();
   });
 
+  // ---- 設定（同期・通知・バックアップ） ----
+
+  const accountForm = $('account-form');
+  const STATUS = { idle: '', syncing: '同期中…', ok: '同期済み', offline: 'オフライン', error: '同期エラー' };
+
+  const sync = createSync({ api: globalThis.WORKSHIFT_API, getState: () => state, applyState: store, onChange: renderSettings });
+
+  function renderSettings() {
+    const user = sync.user();
+    const { status, message } = sync.state();
+    $('sync-badge').textContent = user || status === 'error' ? STATUS[status] : '';
+    accountForm.hidden = Boolean(user);
+    $('account').hidden = !user;
+    $('account-name').textContent = user ? user.name : '';
+    $('sync-message').textContent = message || (user ? STATUS[status] : '');
+
+    const on = Boolean(user) && Number.isInteger(user.hour);
+    let note = '期限の3日前・前日・当日と、期限を過ぎて3日目までお知らせします。該当するやることがない日は届きません。';
+    if (!sync.canPush()) {
+      note = 'このブラウザは通知に対応していません。iPhoneやiPadでは、Safariの共有メニューから「ホーム画面に追加」し、そのアイコンから開くと使えます。';
+    } else if (!user) note = '通知を使うには、先にログインしてください。';
+    $('push-note').textContent = note;
+    $('push-controls').hidden = !sync.canPush() || !user;
+    $('push-on').textContent = on ? '時刻を変更' : '通知をオンにする';
+    $('push-test').hidden = !on;
+    $('push-off').hidden = !on;
+    if (on && document.activeElement !== $('push-hour')) $('push-hour').value = user.hour;
+  }
+
+  $('push-hour').append(...Array.from({ length: 17 }, (_, i) => h('option', { value: i + 6, selected: i + 6 === 8 }, `${i + 6}時台`)));
+
+  /** 通信中はボタンを止め、結果を設定画面の中に表示する */
+  async function run(button, messageBox, action, done = '') {
+    button.disabled = true;
+    messageBox.textContent = '';
+    try {
+      await action();
+      messageBox.textContent = done;
+    } catch (e) {
+      messageBox.textContent = e.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  accountForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const signup = e.submitter && e.submitter.value === 'signup';
+    const { name, password } = accountForm.elements;
+    run(e.submitter || $('login'), $('sync-message'), async () => {
+      await (signup ? sync.signup : sync.login)(name.value, password.value);
+      password.value = '';
+    }).then(() => { if (sync.user()) renderSettings(); });
+  });
+  $('sync-now').addEventListener('click', () => sync.sync());
+  $('logout').addEventListener('click', (e) => run(e.target, $('sync-message'), sync.logout));
+  $('account-delete').addEventListener('click', () => confirmDelete('アカウントを削除しますか？',
+    'サーバーに保存したデータとログイン情報を削除します。元には戻せません。この端末のやることは残ります。',
+    () => run($('account-delete'), $('sync-message'), sync.removeAccount)));
+  $('push-on').addEventListener('click', (e) => run(e.target, $('push-message'),
+    () => sync.enablePush(Number($('push-hour').value)), '通知をオンにしました。'));
+  $('push-test').addEventListener('click', (e) => run(e.target, $('push-message'), sync.testPush, 'テスト通知を送りました。'));
+  $('push-off').addEventListener('click', (e) => run(e.target, $('push-message'), sync.disablePush, '通知をオフにしました。'));
+
+  $('export').addEventListener('click', () => {
+    const file = JSON.stringify({ app: 'workshift', exportedAt: new Date().toISOString(), data: state }, null, 2);
+    const url = URL.createObjectURL(new Blob([file], { type: 'application/json' }));
+    h('a', { href: url, download: `workshift-${today()}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    $('backup-message').textContent = `${state.tasks.length}件のやることを書き出しました。`;
+  });
+
+  let incoming = null;
+  $('import').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', async (e) => {
+    const [file] = e.target.files;
+    e.target.value = '';
+    if (!file) return;
+    incoming = null;
+    try {
+      const content = JSON.parse(await file.text());
+      if (content && content.app === 'workshift') incoming = L.normalize(content.data);
+    } catch (error) {
+      console.error(error);
+    }
+    if (!incoming) {
+      $('backup-message').textContent = 'WorkShiftのバックアップとして読み込めませんでした。書き出したJSONファイルを選んでください。';
+      return;
+    }
+    $('backup-message').textContent = '';
+    $('import-text').textContent = `バックアップには${incoming.tasks.length}件、今は${state.tasks.length}件のやることがあります。`;
+    $('import-dialog').showModal();
+  });
+
+  function finishImport(next, message) {
+    $('import-dialog').close();
+    $('settings-dialog').close();
+    commitWithUndo(next, message);
+  }
+  $('import-add').addEventListener('click', () => {
+    const missing = (mine, theirs) => theirs.filter((x) => !mine.some((m) => m.id === x.id));
+    const tasks = missing(state.tasks, incoming.tasks);
+    finishImport({ ...state, tasks: [...state.tasks, ...tasks], labels: [...state.labels, ...missing(state.labels, incoming.labels)] },
+      `${tasks.length}件のやることを追加しました`);
+  });
+  $('import-replace').addEventListener('click', () => finishImport(
+    { tasks: incoming.tasks, labels: incoming.labels, bee: incoming.bee }, 'バックアップの内容に置き換えました'));
+
   // ---- 操作の登録 ----
+
+  $('open-settings').addEventListener('click', () => {
+    for (const id of ['push-message', 'backup-message']) $(id).textContent = '';
+    renderSettings();
+    $('settings-dialog').showModal();
+  });
 
   $('open-new').addEventListener('click', () => openTask());
   $('open-labels').addEventListener('click', () => {
@@ -617,5 +739,12 @@
   document.addEventListener('visibilitychange', checkDay);
   setInterval(checkDay, 60000);
 
+  // 開いたとき・画面に戻ったとき・通信が回復したときに、他の端末の変更を取り込む
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync.sync(); });
+  addEventListener('online', () => sync.sync());
+
   render();
+  renderSettings();
+  sync.sync();
+  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.error);
 })();
