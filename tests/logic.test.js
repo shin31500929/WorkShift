@@ -73,3 +73,49 @@ test('カレンダーは日曜始まりで月全体を含む', () => {
   assert.equal(days.at(-1), '2027-01-02');
   assert.equal(L.monthDays(2026, 1).length, 28);
 });
+
+const state = (over = {}) => L.normalize({ tasks: [], labels: [], bee: { level: 4, day: null }, ...over });
+const full = (id, updated, over = {}) => ({ id, title: id, touched: '2026-12-01', createdAt: 1, updated, ...over });
+
+test('壊れたデータや他のファイルは受け付けず、余計な値は落とす', () => {
+  for (const bad of [null, 1, [], {}, { tasks: [] }]) assert.equal(L.normalize(bad), null);
+  const s = state({
+    tasks: [null, { id: 'x' }, full('a', 1, { due: '2026-13-40', labels: ['none', 'done'], evil: 1 })],
+    labels: [{ id: 'l', name: 'L', color: 'url(x)' }],
+  });
+  assert.equal(ids(s.tasks), 'a');
+  assert.equal(s.tasks[0].due, '');
+  assert.deepEqual(s.tasks[0].labels, ['done']);
+  assert.equal('evil' in s.tasks[0], false);
+  assert.equal(s.labels.find((l) => l.id === 'l').color, '#5b6b7d');
+  assert.deepEqual(L.normalize(JSON.parse(JSON.stringify(s))), s);
+});
+
+test('別々の端末での追加・編集・削除が両方に反映される', () => {
+  const base = state({ tasks: [full('a', 10), full('b', 10), full('c', 10)] });
+  const phone = L.stamp(base, { ...base, tasks: [{ ...base.tasks[0], title: 'phone' }, base.tasks[1], base.tasks[2], full('p', 0)] }, 100);
+  const pc = L.stamp(base, { ...base, tasks: [base.tasks[0], { ...base.tasks[1], title: 'pc' }] }, 200);
+  const one = L.merge(phone, pc);
+  const two = L.merge(pc, phone);
+  const view = (s) => s.tasks.map((t) => t.title).sort();
+  assert.deepEqual(view(one), ['p', 'pc', 'phone']);
+  assert.deepEqual(view(two), view(one));
+  // 一度そろえば、もう一度結合しても変わらない
+  assert.equal(JSON.stringify(L.merge(L.merge(phone, one), one)), JSON.stringify(one));
+});
+
+test('同じタスクは後から変えたほうが勝ち、削除後の編集は残る', () => {
+  const base = state({ tasks: [full('a', 10)] });
+  const edit = (title, at) => L.stamp(base, { ...base, tasks: [{ ...base.tasks[0], title }] }, at);
+  assert.equal(L.merge(edit('old', 100), edit('new', 200)).tasks[0].title, 'new');
+  const removed = L.stamp(base, { ...base, tasks: [] }, 150);
+  assert.equal(L.merge(edit('old', 100), removed).tasks.length, 0);
+  assert.equal(L.merge(edit('new', 200), removed).tasks[0].title, 'new');
+});
+
+test('削除を元に戻すと、同期先でも復活する', () => {
+  const base = state({ tasks: [full('a', 10)] });
+  const removed = L.stamp(base, { ...base, tasks: [] }, 100);
+  const undone = L.stamp(removed, base, 100);
+  assert.equal(L.merge(undone, removed).tasks.length, 1);
+});

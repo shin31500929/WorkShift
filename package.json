@@ -1,0 +1,13 @@
+{
+  "name": "workshift",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "dev:api": "node server/dev.mjs",
+    "build:api": "esbuild server/index.mjs --bundle --platform=node --target=node24 --format=esm --minify --charset=utf8 --outfile=dist/index.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "esbuild": "^0.28.2"
+  }
+}
