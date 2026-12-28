@@ -119,33 +119,13 @@
         </button>
       </div>
       <div id="account" hidden>
-        <p><strong id="account-name"></strong> でログインしています。</p>
+        <p><strong id="account-name"></strong> でログインしています。変更は自動で同期されます。</p>
         <div class="actions">
           <button type="button" class="btn btn-danger" id="account-delete">アカウントを削除</button>
           <button type="button" class="btn btn-quiet" id="logout">ログアウト</button>
-          <button type="button" class="btn btn-main" id="sync-now">今すぐ同期</button>
         </div>
       </div>
       <p id="sync-message" class="message" role="status"></p>
-    </section>
-
-    <section class="setting">
-      <h3>期限の通知</h3>
-      <p>期限が近いやることを、スマホやPCに通知でお知らせします。</p>
-      <dl class="facts">
-        <div><dt>届く日</dt><dd>期限の3日前、前日、当日<br>期限を過ぎたら、そのあと3日間</dd></div>
-        <div><dt>回数</dt><dd>1日1回（お知らせがない日は届きません）</dd></div>
-      </dl>
-      <p id="push-note" class="note"></p>
-      <div id="push-controls">
-        <label class="field"><span>通知する時間</span><select id="push-hour"></select></label>
-        <div class="actions">
-          <button type="button" class="btn btn-danger" id="push-off">オフにする</button>
-          <button type="button" class="btn btn-quiet" id="push-test">テスト通知を送る</button>
-          <button type="button" class="btn btn-main" id="push-on"></button>
-        </div>
-      </div>
-      <p id="push-message" class="message" role="status"></p>
     </section>
 
     <section class="setting">
