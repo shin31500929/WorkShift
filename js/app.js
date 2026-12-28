@@ -575,7 +575,7 @@
     input.focus();
   });
 
-  // ---- 設定（同期・通知・バックアップ） ----
+  // ---- 設定（同期・バックアップ） ----
 
   const STATUS = { idle: '', syncing: '同期中…', ok: '同期済み', offline: 'オフライン', error: '同期エラー' };
 
@@ -589,22 +589,7 @@
     $('account').hidden = !user;
     $('account-name').textContent = user ? user.name : '';
     $('sync-message').textContent = message || (user ? STATUS[status] : '');
-
-    const on = Boolean(user) && Number.isInteger(user.hour);
-    let note = '';
-    if (!sync.canPush()) {
-      note = 'このブラウザは通知に対応していません。iPhoneやiPadでは、Safariの共有メニューから「ホーム画面に追加」し、そのアイコンから開くと使えます。';
-    } else if (!user) note = '通知を使うには、先に上の「Googleでログイン」をしてください。';
-    $('push-note').textContent = note;
-    $('push-note').hidden = !note;
-    $('push-controls').hidden = !sync.canPush() || !user;
-    $('push-on').textContent = on ? '時間を変更する' : '通知をオンにする';
-    $('push-test').hidden = !on;
-    $('push-off').hidden = !on;
-    if (on && document.activeElement !== $('push-hour')) $('push-hour').value = user.hour;
   }
-
-  $('push-hour').append(...Array.from({ length: 17 }, (_, i) => h('option', { value: i + 6, selected: i + 6 === 8 }, `${i + 6}時ごろ`)));
 
   /** 通信中はボタンを止め、結果を設定画面の中に表示する */
   async function run(button, messageBox, action, done = '') {
@@ -621,15 +606,10 @@
   }
 
   $('login').addEventListener('click', (e) => run(e.currentTarget, $('sync-message'), sync.login));
-  $('sync-now').addEventListener('click', () => sync.sync());
   $('logout').addEventListener('click', (e) => run(e.target, $('sync-message'), sync.logout));
   $('account-delete').addEventListener('click', () => confirmDelete('アカウントを削除しますか？',
     'サーバーに保存したデータとログイン情報を削除します。元には戻せません。この端末のやることは残ります。',
     () => run($('account-delete'), $('sync-message'), sync.removeAccount)));
-  $('push-on').addEventListener('click', (e) => run(e.target, $('push-message'),
-    () => sync.enablePush(Number($('push-hour').value)), '通知をオンにしました。'));
-  $('push-test').addEventListener('click', (e) => run(e.target, $('push-message'), sync.testPush, 'テスト通知を送りました。'));
-  $('push-off').addEventListener('click', (e) => run(e.target, $('push-message'), sync.disablePush, '通知をオフにしました。'));
 
   $('export').addEventListener('click', () => {
     const file = JSON.stringify({ app: 'workshift', exportedAt: new Date().toISOString(), data: L.backup(state) }, null, 2);
@@ -678,7 +658,7 @@
   // ---- 操作の登録 ----
 
   $('open-settings').addEventListener('click', () => {
-    for (const id of ['push-message', 'backup-message']) $(id).textContent = '';
+    $('backup-message').textContent = '';
     renderSettings();
     $('settings-dialog').showModal();
   });
@@ -730,7 +710,8 @@
   document.addEventListener('visibilitychange', checkDay);
   setInterval(checkDay, 60000);
 
-  // 開いたとき・画面に戻ったとき・通信が回復したときに、他の端末の変更を取り込む
+  // 表示している間は10秒ごとに、画面に戻ったときと通信が回復したときはすぐに、他の端末の変更を取り込む
+  setInterval(() => { if (!document.hidden) sync.sync(); }, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync.sync(); });
   addEventListener('online', () => sync.sync());
 
@@ -738,7 +719,7 @@
   renderSettings();
   sync.finishLogin().then((returned) => {
     if (!returned) sync.sync();
-    else if (!document.querySelector('dialog[open]')) $('settings-dialog').showModal();
+    else toast(sync.state().message || 'ログインしました。やることは自動で同期されます。');
   });
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.error);
 })();

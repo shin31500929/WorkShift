@@ -1,4 +1,4 @@
-// ログイン・端末間の同期・通知の登録。画面には触れず、状態の変化だけを知らせる。
+// ログインと端末間の同期。画面には触れず、状態の変化だけを知らせる。
 (function () {
   'use strict';
 
@@ -20,7 +20,12 @@
       if (value) localStorage.setItem(AUTH, JSON.stringify(value));
       else localStorage.removeItem(AUTH);
     };
-    const report = (next, text = '') => { status = next; message = text; onChange(); };
+    const report = (next, text = '') => {
+      if (next === status && text === message) return;
+      status = next;
+      message = text;
+      onChange();
+    };
 
     async function call(method, path, body, token = (auth() || {}).token) {
       let response;
@@ -63,7 +68,7 @@
       if (!current) return;
       if (running) { again = true; return; }
       running = true;
-      report('syncing');
+      if (status === 'idle') report('syncing'); // 2回目からは表示を変えずに裏で同期する
       try {
         await exchange(current.token);
         report('ok');
@@ -125,53 +130,7 @@
       return true;
     }
 
-    // ---- 通知 ----
-
-    const canPush = () => 'serviceWorker' in navigator && 'PushManager' in globalThis && 'Notification' in globalThis;
-    async function subscription() {
-      const registration = canPush() && await navigator.serviceWorker.getRegistration();
-      return registration ? registration.pushManager.getSubscription() : null;
-    }
-
-    async function enablePush(hour) {
-      if (await Notification.requestPermission() !== 'granted') {
-        throw new Error('通知が許可されていません。ブラウザか端末の設定で、このサイトの通知を許可してください。');
-      }
-      // 登録に失敗していると ready は永遠に終わらないので、先に登録の有無を確かめる
-      if (!await navigator.serviceWorker.getRegistration()) {
-        throw new Error('このブラウザでは通知の準備ができませんでした。ページを開き直すか、別のブラウザでお試しください。');
-      }
-      const registration = await navigator.serviceWorker.ready;
-      const { key } = await call('GET', '/vapid');
-      const bytes = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-      const sub = await registration.pushManager.getSubscription()
-        || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
-      await call('POST', '/push', {
-        subscription: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, hour,
-      });
-      setAuth({ ...auth(), hour });
-      onChange();
-    }
-
-    async function disablePush() {
-      const sub = await subscription();
-      if (sub) {
-        await call('DELETE', '/push', { endpoint: sub.endpoint });
-        await sub.unsubscribe();
-      }
-      const { hour, ...rest } = auth();
-      setAuth(rest);
-      onChange();
-    }
-
-    async function testPush() {
-      const sub = await subscription();
-      if (!sub) throw new Error('通知の登録が見つかりません。通知をオンにし直してください。');
-      await call('POST', '/push/test', { endpoint: sub.endpoint });
-    }
-
     async function leave(method, path) {
-      if (Number.isInteger(auth().hour)) await disablePush();
       await call(method, path, {});
       clearTimeout(timer);
       setAuth(null);
@@ -179,7 +138,7 @@
     }
 
     return {
-      sync, schedule, canPush, enablePush, disablePush, testPush,
+      sync, schedule,
       user: auth,
       state: () => ({ status, message }),
       login, finishLogin,

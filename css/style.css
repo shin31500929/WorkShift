@@ -248,8 +248,4 @@ select { min-height: 44px; padding: 8px 12px; border: 1px solid #8fa0b2; border-
 }
 
 .btn-google { display: inline-flex; align-items: center; gap: 10px; margin-top: 16px; border: 1px solid #747775; background: #fff; color: #1f1f1f; }
-.facts { margin: 12px 0 0; }
-.facts div { display: flex; gap: 14px; padding: 6px 0; }
-.facts dt { flex: 0 0 3.5em; font-weight: 700; }
-.facts dd { margin: 0; }
 #account-name { overflow-wrap: anywhere; }
