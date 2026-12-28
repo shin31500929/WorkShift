@@ -516,6 +516,8 @@
     $('task-dialog').close();
     commitWithUndo({ ...state, tasks, bee: L.careBee(state.bee, today()) },
       editing ? `「${values.title}」を保存しました` : `「${values.title}」を追加しました`);
+    // 通知の許可は、期限を付けた直後にだけ求める
+    if (values.due) sync.ensurePush(true).catch(console.error);
   });
 
   $('task-delete').addEventListener('click', () => {
@@ -717,9 +719,12 @@
 
   render();
   renderSettings();
-  sync.finishLogin().then((returned) => {
+  const ready = 'serviceWorker' in navigator && isSecureContext
+    ? navigator.serviceWorker.register('sw.js').catch(console.error) : null;
+  sync.finishLogin().then(async (returned) => {
     if (!returned) sync.sync();
     else toast(sync.state().message || 'ログインしました。やることは自動で同期されます。');
-  });
-  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.error);
+    await ready;
+    await sync.ensurePush(); // 許可済みなら、ログインし直した端末も登録する
+  }).catch(console.error);
 })();
