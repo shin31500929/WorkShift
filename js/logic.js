@@ -203,8 +203,24 @@
     });
   }
 
+  /** 書き出す内容。ミツバチの状態は含めない */
+  const backup = (state) => ({
+    tasks: state.tasks.map(({ bee, touched, ...task }) => task),
+    labels: state.labels,
+  });
+
+  /** バックアップに置き換える。ミツバチは今のまま、増えたタスクのミツバチは元気な状態から始める */
+  function restore(state, incoming, today) {
+    const current = new Map(state.tasks.map((t) => [t.id, t]));
+    const tasks = incoming.tasks.map((t) => {
+      const { bee, touched } = current.get(t.id) || { bee: null, touched: today };
+      return { ...t, bee, touched };
+    });
+    return { tasks, labels: incoming.labels, bee: state.bee };
+  }
+
   const api = {
-    normalize, stamp, merge,
+    normalize, stamp, merge, backup, restore,
     DONE, MAX_LEVEL, WILT_DAYS, dayKey, daysBetween, heat, dueText,
     beeLevel, careBee, isDone, taskBeeLevel, careTask, doneDay, doneTasks, visibleTasks, monthDays,
   };

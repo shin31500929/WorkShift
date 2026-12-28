@@ -1,9 +1,8 @@
 // ログイン・同期・通知の API。query(sql, params) と fetcher を外から渡す。
 import crypto from 'node:crypto';
-import { promisify } from 'node:util';
+import { createVerifier, GOOGLE } from './google.mjs';
 import { createVapidKey, send, vapidPublicKey } from './webpush.mjs';
 
-const scrypt = promisify(crypto.scrypt);
 const APP_URL = 'https://shin31500929.github.io/WorkShift/';
 const ORIGINS = ['https://shin31500929.github.io', 'http://localhost:4173', 'http://127.0.0.1:4173'];
 const MAX_USERS = 50;
@@ -18,8 +17,6 @@ class Fail extends Error {
 }
 
 const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
-const hashPassword = async (password, salt) =>
-  (await scrypt(password.normalize('NFKC'), salt, 32, { N: 32768, r: 8, p: 1, maxmem: 67108864 })).toString('hex');
 
 /** その地域の今の日付(YYYY-MM-DD)と時 */
 export function localTime(date, tz) {
@@ -46,14 +43,16 @@ export function reminder(docText, today) {
     const names = titles.slice(0, 3).map((t) => (t.length > 30 ? `${t.slice(0, 29)}…` : t)).join('、');
     return `${label}：${names}${titles.length > 3 ? ` ほか${titles.length - 3}件` : ''}`;
   };
-  const lines = [line('期限切れ', groups.over), line('今日まで', groups.today),
-    line('明日まで', groups.tomorrow), line('あと3日', groups.soon)].filter(Boolean);
+  const lines = [line('期限を過ぎています', groups.over), line('今日が期限', groups.today),
+    line('明日が期限', groups.tomorrow), line('3日後が期限', groups.soon)].filter(Boolean);
   if (!lines.length) return null;
   const count = Object.values(groups).reduce((n, g) => n + g.length, 0);
-  return { title: `期限が近いやることが${count}件あります`, body: lines.join('\n') };
+  return { title: `期限のお知らせ（${count}件）`, body: lines.join('\n') };
 }
 
-export function createHandler({ query, fetcher = fetch, now = () => new Date() }) {
+export function createHandler({ query, clientId, google: overrides, fetcher = fetch, now = () => new Date() }) {
+  const google = { ...GOOGLE, clientId, ...overrides };
+  const verify = createVerifier({ ...google, fetcher, now });
   const one = async (sql, params) => (await query(sql, params))[0];
 
   async function vapid() {
@@ -73,20 +72,6 @@ export function createHandler({ query, fetcher = fetch, now = () => new Date() }
     await query('insert into attempts(key) values ($1)', [key]);
   }
 
-  async function startSession(user) {
-    const token = crypto.randomBytes(32).toString('base64url');
-    await query("insert into sessions(token_hash, user_id, expires_at) values ($1, $2, now() + interval '365 days')", [sha(token), user.id]);
-    return { token, name: user.name };
-  }
-
-  function credentials(body) {
-    const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!/^[a-z0-9_-]{3,30}$/.test(name)) throw new Fail(400, 'ログインIDは半角の英数字と _ - で3〜30文字にしてください。');
-    if (password.length < 10 || password.length > 200) throw new Fail(400, 'パスワードは10文字以上にしてください。');
-    return { name, password };
-  }
-
   const sendTo = async (sub, message) => send(sub, { ...message, url: APP_URL }, await vapid(), APP_URL, fetcher);
   const forget = (endpoint) => query('delete from push_subscriptions where endpoint = $1', [endpoint]);
 
@@ -96,27 +81,27 @@ export function createHandler({ query, fetcher = fetch, now = () => new Date() }
       return { ok: true };
     },
     'GET /vapid': async () => ({ key: vapidPublicKey(await vapid()) }),
-    'POST /signup': async (body) => {
-      const { name, password } = credentials(body);
-      await limit('signup', 20, 60);
-      const salt = crypto.randomBytes(16).toString('hex');
-      const user = await one(
-        `insert into users(name, salt, hash) select $1, $2, $3 where (select count(*) from users) < ${MAX_USERS}
-         on conflict (name) do nothing returning id, name`, [name, salt, await hashPassword(password, salt)]);
-      if (user) return startSession(user);
-      if (await one('select 1 as x from users where name = $1', [name])) throw new Fail(409, 'このログインIDはすでに使われています。');
-      throw new Fail(403, '登録できる人数の上限に達しています。');
+    // 画面が Google のログイン画面を開くために使う。どちらも公開してよい値
+    'GET /login': async () => {
+      if (!google.clientId) throw new Fail(503, 'Googleログインは準備中です。');
+      return { url: google.authorizeUrl, clientId: google.clientId };
     },
     'POST /login': async (body) => {
-      const { name, password } = credentials(body);
-      await limit(`login:${name}`, 10, 15);
-      const user = await one('select id, name, salt, hash from users where name = $1', [name]);
-      const hash = await hashPassword(password, user ? user.salt : 'unknown');
-      if (!user || !crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(user.hash))) {
-        throw new Fail(401, 'ログインIDかパスワードが違います。');
+      if (!google.clientId) throw new Fail(503, 'Googleログインは準備中です。');
+      const person = await verify(body.token, body.secret);
+      if (!person) throw new Fail(401, 'Googleログインを確認できませんでした。もう一度お試しください。');
+      let user = await one('select id from users where google_sub = $1', [person.sub]);
+      if (!user) {
+        await limit('signup', 20, 60);
+        await query(
+          `insert into users(google_sub) select $1 where (select count(*) from users) < ${MAX_USERS} on conflict (google_sub) do nothing`,
+          [person.sub]);
+        user = await one('select id from users where google_sub = $1', [person.sub]);
       }
-      await query('delete from attempts where key = $1', [`login:${name}`]);
-      return startSession(user);
+      if (!user) throw new Fail(403, '登録できる人数の上限に達しています。');
+      const token = crypto.randomBytes(32).toString('base64url');
+      await query("insert into sessions(token_hash, user_id, expires_at) values ($1, $2, now() + interval '365 days')", [sha(token), user.id]);
+      return { token, name: person.email || 'Googleアカウント' };
     },
     // Neon の定期実行だけがこのヘッダーを付けられる（外部から付けたものは Neon が取り除く）
     'POST /cron': async (body, request) => {
@@ -199,7 +184,7 @@ export function createHandler({ query, fetcher = fetch, now = () => new Date() }
       const sub = await one('select endpoint, p256dh, auth from push_subscriptions where endpoint = $1 and user_id = $2',
         [String(body.endpoint), user.id]);
       if (!sub) throw new Fail(404, '通知の登録が見つかりません。通知をオンにし直してください。');
-      const status = await sendTo(sub, { title: 'WorkShift', body: '通知はこのように届きます。' }).catch(() => 0);
+      const status = await sendTo(sub, { title: 'WorkShift', body: 'テスト通知です。期限のお知らせもこのように届きます。' }).catch(() => 0);
       if (status < 200 || status >= 300) throw new Fail(502, `通知を送れませんでした（${status}）。`);
       return {};
     },
@@ -221,7 +206,7 @@ export function createHandler({ query, fetcher = fetch, now = () => new Date() }
     if (open[key]) return open[key](body, request);
     const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
     const user = token && await one(
-      `select u.id, u.name, s.token_hash from sessions s join users u on u.id = s.user_id
+      `select u.id, s.token_hash from sessions s join users u on u.id = s.user_id
        where s.token_hash = $1 and s.expires_at > now()`, [sha(token)]);
     if (!user) throw new Fail(401, 'ログインし直してください。');
     return member[key](user, body);

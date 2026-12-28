@@ -4,6 +4,7 @@
 
   const L = globalThis.Logic;
   const AUTH = 'workshift.auth';
+  const PENDING = 'workshift.login';
 
   globalThis.createSync = function createSync({ api, getState, applyState, onChange }) {
     let status = 'idle'; // idle | syncing | ok | offline | error
@@ -82,9 +83,46 @@
       if (auth()) timer = setTimeout(sync, 1500);
     }
 
-    async function enter(path, name, password) {
-      setAuth(await call('POST', path, { name, password }, null));
-      await sync();
+    // ---- Google ログイン ----
+
+    const random = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/[+/=]/g, '');
+    const here = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
+    /** Google のログイン画面へ移動する。終わるとこのページに戻ってくる */
+    async function login() {
+      const { url, clientId } = await call('GET', '/login', null, null);
+      const pending = { state: random(), secret: random() };
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pending.secret));
+      const nonce = btoa(String.fromCharCode(...new Uint8Array(hash)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+      localStorage.setItem(PENDING, JSON.stringify(pending));
+      location.assign(`${url}?${new URLSearchParams({
+        client_id: clientId, redirect_uri: here(), response_type: 'id_token', scope: 'openid email',
+        state: pending.state, nonce, prompt: 'select_account',
+      })}`);
+    }
+
+    /** Google から戻ってきた直後なら、ログインを終わらせて true を返す */
+    async function finishLogin() {
+      const result = new URLSearchParams(location.hash.slice(1));
+      if (!result.has('state') || !(result.has('id_token') || result.has('error'))) return false;
+      history.replaceState(null, '', location.pathname + location.search); // 履歴にトークンを残さない
+      let pending = null;
+      try { pending = JSON.parse(localStorage.getItem(PENDING)); } catch { /* 下で断る */ }
+      localStorage.removeItem(PENDING);
+      if (result.get('error') === 'access_denied') report('error', 'ログインをキャンセルしました。');
+      else if (!pending || pending.state !== result.get('state') || result.has('error')) {
+        report('error', 'ログインできませんでした。もう一度お試しください。');
+      } else {
+        report('syncing');
+        try {
+          setAuth(await call('POST', '/login', { token: result.get('id_token'), secret: pending.secret }, null));
+          await sync();
+        } catch (e) {
+          report('error', e.message);
+        }
+      }
+      return true;
     }
 
     // ---- 通知 ----
@@ -144,8 +182,7 @@
       sync, schedule, canPush, enablePush, disablePush, testPush,
       user: auth,
       state: () => ({ status, message }),
-      login: (name, password) => enter('/login', name, password),
-      signup: (name, password) => enter('/signup', name, password),
+      login, finishLogin,
       logout: () => leave('POST', '/logout'),
       removeAccount: () => leave('DELETE', '/account'),
     };

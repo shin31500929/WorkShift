@@ -1,8 +1,6 @@
 create table if not exists users (
   id bigint generated always as identity primary key,
-  name text not null unique,
-  salt text not null,
-  hash text not null,
+  google_sub text not null unique,
   doc text,
   version integer not null default 0,
   created_at timestamptz not null default now()

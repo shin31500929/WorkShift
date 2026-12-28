@@ -195,10 +195,8 @@
           render();
         }, `filter-${label.id}`);
       }),
-      activeFilter().length
-        ? h('button', { type: 'button', class: 'link', onclick: clearFilter }, '絞り込みを解除')
-        : '',
     );
+    $('clear-filter').hidden = !activeFilter().length;
   }
 
   function clearFilter() {
@@ -579,7 +577,6 @@
 
   // ---- 設定（同期・通知・バックアップ） ----
 
-  const accountForm = $('account-form');
   const STATUS = { idle: '', syncing: '同期中…', ok: '同期済み', offline: 'オフライン', error: '同期エラー' };
 
   const sync = createSync({ api: globalThis.WORKSHIFT_API, getState: () => state, applyState: store, onChange: renderSettings });
@@ -588,25 +585,26 @@
     const user = sync.user();
     const { status, message } = sync.state();
     $('sync-badge').textContent = user || status === 'error' ? STATUS[status] : '';
-    accountForm.hidden = Boolean(user);
+    $('guest').hidden = Boolean(user);
     $('account').hidden = !user;
     $('account-name').textContent = user ? user.name : '';
     $('sync-message').textContent = message || (user ? STATUS[status] : '');
 
     const on = Boolean(user) && Number.isInteger(user.hour);
-    let note = '期限の3日前・前日・当日と、期限を過ぎて3日目までお知らせします。該当するやることがない日は届きません。';
+    let note = '';
     if (!sync.canPush()) {
       note = 'このブラウザは通知に対応していません。iPhoneやiPadでは、Safariの共有メニューから「ホーム画面に追加」し、そのアイコンから開くと使えます。';
-    } else if (!user) note = '通知を使うには、先にログインしてください。';
+    } else if (!user) note = '通知を使うには、先に上の「Googleでログイン」をしてください。';
     $('push-note').textContent = note;
+    $('push-note').hidden = !note;
     $('push-controls').hidden = !sync.canPush() || !user;
-    $('push-on').textContent = on ? '時刻を変更' : '通知をオンにする';
+    $('push-on').textContent = on ? '時間を変更する' : '通知をオンにする';
     $('push-test').hidden = !on;
     $('push-off').hidden = !on;
     if (on && document.activeElement !== $('push-hour')) $('push-hour').value = user.hour;
   }
 
-  $('push-hour').append(...Array.from({ length: 17 }, (_, i) => h('option', { value: i + 6, selected: i + 6 === 8 }, `${i + 6}時台`)));
+  $('push-hour').append(...Array.from({ length: 17 }, (_, i) => h('option', { value: i + 6, selected: i + 6 === 8 }, `${i + 6}時ごろ`)));
 
   /** 通信中はボタンを止め、結果を設定画面の中に表示する */
   async function run(button, messageBox, action, done = '') {
@@ -622,15 +620,7 @@
     }
   }
 
-  accountForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const signup = e.submitter && e.submitter.value === 'signup';
-    const { name, password } = accountForm.elements;
-    run(e.submitter || $('login'), $('sync-message'), async () => {
-      await (signup ? sync.signup : sync.login)(name.value, password.value);
-      password.value = '';
-    }).then(() => { if (sync.user()) renderSettings(); });
-  });
+  $('login').addEventListener('click', (e) => run(e.currentTarget, $('sync-message'), sync.login));
   $('sync-now').addEventListener('click', () => sync.sync());
   $('logout').addEventListener('click', (e) => run(e.target, $('sync-message'), sync.logout));
   $('account-delete').addEventListener('click', () => confirmDelete('アカウントを削除しますか？',
@@ -642,7 +632,7 @@
   $('push-off').addEventListener('click', (e) => run(e.target, $('push-message'), sync.disablePush, '通知をオフにしました。'));
 
   $('export').addEventListener('click', () => {
-    const file = JSON.stringify({ app: 'workshift', exportedAt: new Date().toISOString(), data: state }, null, 2);
+    const file = JSON.stringify({ app: 'workshift', exportedAt: new Date().toISOString(), data: L.backup(state) }, null, 2);
     const url = URL.createObjectURL(new Blob([file], { type: 'application/json' }));
     h('a', { href: url, download: `workshift-${today()}.json` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
@@ -678,12 +668,12 @@
   }
   $('import-add').addEventListener('click', () => {
     const missing = (mine, theirs) => theirs.filter((x) => !mine.some((m) => m.id === x.id));
-    const tasks = missing(state.tasks, incoming.tasks);
+    const tasks = missing(state.tasks, L.restore(state, incoming, today()).tasks);
     finishImport({ ...state, tasks: [...state.tasks, ...tasks], labels: [...state.labels, ...missing(state.labels, incoming.labels)] },
       `${tasks.length}件のやることを追加しました`);
   });
   $('import-replace').addEventListener('click', () => finishImport(
-    { tasks: incoming.tasks, labels: incoming.labels, bee: incoming.bee }, 'バックアップの内容に置き換えました'));
+    L.restore(state, incoming, today()), 'バックアップの内容に置き換えました'));
 
   // ---- 操作の登録 ----
 
@@ -694,6 +684,7 @@
   });
 
   $('open-new').addEventListener('click', () => openTask());
+  $('clear-filter').addEventListener('click', clearFilter);
   $('open-labels').addEventListener('click', () => {
     labelForm.reset();
     renderLabelList();
@@ -745,6 +736,9 @@
 
   render();
   renderSettings();
-  sync.sync();
+  sync.finishLogin().then((returned) => {
+    if (!returned) sync.sync();
+    else if (!document.querySelector('dialog[open]')) $('settings-dialog').showModal();
+  });
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.error);
 })();
