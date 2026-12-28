@@ -99,6 +99,10 @@
       if (await Notification.requestPermission() !== 'granted') {
         throw new Error('通知が許可されていません。ブラウザか端末の設定で、このサイトの通知を許可してください。');
       }
+      // 登録に失敗していると ready は永遠に終わらないので、先に登録の有無を確かめる
+      if (!await navigator.serviceWorker.getRegistration()) {
+        throw new Error('このブラウザでは通知の準備ができませんでした。ページを開き直すか、別のブラウザでお試しください。');
+      }
       const registration = await navigator.serviceWorker.ready;
       const { key } = await call('GET', '/vapid');
       const bytes = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
