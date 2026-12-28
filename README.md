@@ -16,7 +16,7 @@
 - `js/app.js` … 画面
 - `js/config.js` … API の場所
 - `sw.js` … オフライン表示と通知の受信
-- `server/` … API（`api.mjs`）、通知の暗号化（`webpush.mjs`）、テーブル定義（`schema.sql`）
+- `server/` … API（`api.mjs`）、Google ログインの確認（`google.mjs`）、通知の暗号化（`webpush.mjs`）、テーブル定義（`schema.sql`）
 
 ## 開発
 
@@ -28,6 +28,17 @@ python3 -m http.server 4173 --bind 127.0.0.1
 ```
 
 `http://127.0.0.1:4173` で開くと手元の API（データはメモリ上だけ）を、`http://localhost:4173` で開くと本番の API を使います。
+手元の API では、Google の代わりに開発用の偽ログイン画面が開きます。
+
+## Google ログインの設定
+
+Google Cloud の「ウェブ アプリケーション」用クライアント ID を、Neon の関数 `api` の設定 `GOOGLE_CLIENT_ID` に入れます。
+クライアント シークレットは使いません。承認済みのリダイレクト URI は次の2つです。
+
+- `https://shin31500929.github.io/WorkShift/`
+- `http://localhost:4173/`
+
+サーバーには Google のアカウント番号だけを保存し、メールアドレスは保存しません。
 
 ## API の更新
 

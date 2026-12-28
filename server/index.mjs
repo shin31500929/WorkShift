@@ -14,4 +14,4 @@ async function query(sql, params) {
   return result.rows;
 }
 
-export default { fetch: createHandler({ query }) };
+export default { fetch: createHandler({ query, clientId: process.env.GOOGLE_CLIENT_ID }) };

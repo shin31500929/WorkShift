@@ -119,3 +119,20 @@ test('削除を元に戻すと、同期先でも復活する', () => {
   const undone = L.stamp(removed, base, 100);
   assert.equal(L.merge(undone, removed).tasks.length, 1);
 });
+
+test('書き出しにミツバチを含めず、読み込んでも今のミツバチを変えない', () => {
+  const task = (id, over) => ({ id, title: id, labels: ['done'], touched: '2026-01-01', bee: { level: 2, day: '2026-01-01' }, ...over });
+  const before = state({ tasks: [task('a'), task('b')], bee: { level: 3, day: '2026-01-05' } });
+  const file = JSON.parse(JSON.stringify(L.backup(before)));
+  assert.doesNotMatch(JSON.stringify(file), /bee|touched/);
+  // 以前の形式(ミツバチ入り)のファイルでも同じ
+  for (const data of [file, before]) {
+    const now = { ...before, tasks: [before.tasks[0]], bee: { level: 5, day: '2026-02-01', updated: 0 } };
+    const next = L.restore(now, L.normalize(data), '2026-02-02');
+    assert.deepEqual(next.bee, now.bee);
+    assert.deepEqual(next.tasks[0].bee, before.tasks[0].bee);
+    assert.equal(next.tasks[0].touched, '2026-01-01');
+    assert.equal(L.taskBeeLevel({ ...next.tasks[1], labels: [] }, '2026-02-02'), L.MAX_LEVEL);
+    assert.deepEqual(next.tasks.map((t) => t.labels), [['done'], ['done']]);
+  }
+});
