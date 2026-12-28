@@ -1,4 +1,4 @@
-// ログインと端末間の同期。画面には触れず、状態の変化だけを知らせる。
+// ログイン・端末間の同期・期限の通知の登録。画面には触れず、状態の変化だけを知らせる。
 (function () {
   'use strict';
 
@@ -130,7 +130,43 @@
       return true;
     }
 
+    // ---- 期限の通知 ----
+
+    const REMIND_HOUR = 8; // 毎日この時刻ごろに、期限の近いやることがあれば届く
+    const canPush = () => 'serviceWorker' in navigator && 'PushManager' in globalThis && 'Notification' in globalThis;
+    async function subscription() {
+      const registration = canPush() && await navigator.serviceWorker.getRegistration();
+      return registration ? registration.pushManager.getSubscription() : null;
+    }
+
+    /** ログイン中なら通知を登録する。ask はボタン操作の直後だけ true にでき、未回答なら許可を求める */
+    async function ensurePush(ask = false) {
+      if (!auth() || !canPush()) return;
+      if (Notification.permission === 'default' && ask) await Notification.requestPermission();
+      if (Notification.permission !== 'granted') return;
+      const registration = await navigator.serviceWorker.getRegistration();
+      const current = auth();
+      if (!registration || !current) return;
+      let sub = await registration.pushManager.getSubscription();
+      if (sub && current.hour === REMIND_HOUR) return;
+      if (!sub) {
+        await navigator.serviceWorker.ready;
+        const { key } = await call('GET', '/vapid');
+        const bytes = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+        sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+      }
+      await call('POST', '/push', {
+        subscription: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, hour: REMIND_HOUR,
+      }, current.token);
+      if ((auth() || {}).token === current.token) setAuth({ ...current, hour: REMIND_HOUR });
+    }
+
     async function leave(method, path) {
+      const sub = await subscription();
+      if (sub) {
+        await call('DELETE', '/push', { endpoint: sub.endpoint });
+        await sub.unsubscribe();
+      }
       await call(method, path, {});
       clearTimeout(timer);
       setAuth(null);
@@ -138,7 +174,7 @@
     }
 
     return {
-      sync, schedule,
+      sync, schedule, ensurePush,
       user: auth,
       state: () => ({ status, message }),
       login, finishLogin,
