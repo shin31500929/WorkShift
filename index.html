@@ -66,8 +66,18 @@
         <label class="field"><span>期限</span>
           <input name="due" type="date" max="9999-12-31"></label>
       </div>
-      <label class="field"><span>提出場所</span>
-        <input name="place" maxlength="500" placeholder="例：3階の提出ボックス、URL"></label>
+      <div class="field-pair">
+        <label class="field"><span>提出場所</span>
+          <input name="place" maxlength="500" placeholder="例：3階の提出ボックス、URL"></label>
+        <label class="field"><span>繰り返し</span>
+          <select name="repeat" aria-describedby="repeat-note">
+            <option value="">なし</option>
+            <option value="day">毎日</option>
+            <option value="week">毎週</option>
+            <option value="month">毎月</option>
+          </select></label>
+      </div>
+      <p id="repeat-note" class="note repeat-note" hidden></p>
       <fieldset class="field">
         <legend>ラベル</legend>
         <div id="form-labels" class="chips"></div>

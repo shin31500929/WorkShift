@@ -136,3 +136,69 @@ test('書き出しにミツバチを含めず、読み込んでも今のミツ�
     assert.deepEqual(next.tasks.map((t) => t.labels), [['done'], ['done']]);
   }
 });
+
+test('次の期限は今日以降でいちばん早い回になる', () => {
+  const next = (due, every, today, day) => L.nextDue(due, { every, day }, today);
+  assert.equal(next('2026-12-30', 'day', '2026-12-30'), '2026-12-31');
+  assert.equal(next('2026-12-31', 'day', '2026-12-30'), '2027-01-01'); // 早めに完了
+  assert.equal(next('2026-12-25', 'day', '2026-12-30'), '2026-12-30'); // さぼった分は飛ばす
+  assert.equal(next('2026-12-28', 'week', '2026-12-30'), '2027-01-04');
+  assert.equal(next('2026-12-14', 'week', '2026-12-28'), '2026-12-28');
+  assert.equal(next('2026-12-15', 'month', '2026-12-30', 15), '2027-01-15');
+  assert.equal(next('2026-10-15', 'month', '2026-12-30', 15), '2027-01-15');
+  assert.equal(next('2027-01-31', 'month', '2027-01-31', 31), '2027-02-28');
+  assert.equal(next('2027-02-28', 'month', '2027-02-28', 31), '2027-03-31');
+  assert.equal(next('2028-01-31', 'month', '2028-01-31', 31), '2028-02-29');
+});
+
+const NOON = new Date(2026, 11, 30, 12).getTime();
+const weekly = () => state({ tasks: [full('a', 10, { due: '2026-12-30', repeat: { every: 'week' }, labels: [] })] });
+const finish = (s, at = NOON) => {
+  const before = s.tasks[0];
+  const after = { ...before, labels: ['done'], doneAt: at };
+  return L.stamp(s, { ...s, tasks: L.followRepeat([after, ...s.tasks.slice(1)], before, after, '2026-12-30', at) }, at);
+};
+const reopen = (s) => {
+  const before = s.tasks[0];
+  const after = { ...before, labels: [], doneAt: null };
+  return L.followRepeat([after, ...s.tasks.slice(1)], before, after, '2026-12-30', NOON);
+};
+
+test('繰り返しを完了すると次の回が1つだけ出て、取り消すと消える', () => {
+  const done = finish(weekly());
+  assert.deepEqual(done.tasks.map((t) => [t.id, t.due, t.labels.length, t.doneAt]),
+    [['a', '2026-12-30', 1, NOON], ['a@2027-01-06', '2027-01-06', 0, null]]);
+  assert.deepEqual(done.tasks[1].repeat, { every: 'week' });
+  assert.deepEqual(reopen(done).map((t) => t.id), ['a']);
+  // 次の回を書き換えていたら消さず、もう一度完了しても増やさない
+  const edited = { ...done, tasks: [done.tasks[0], { ...done.tasks[1], content: 'メモ' }] };
+  const kept = reopen(edited);
+  assert.equal(kept.length, 2);
+  assert.equal(finish({ ...done, tasks: kept }).tasks.length, 2);
+  // 繰り返しのないやることや、完了済みの編集では増えない
+  const plain = { ...weekly().tasks[0], repeat: null };
+  assert.equal(L.followRepeat([plain], plain, { ...plain, labels: ['done'] }, '2026-12-30', NOON).length, 1);
+  assert.equal(L.followRepeat([done.tasks[0]], done.tasks[0], done.tasks[0], '2026-12-30', NOON).length, 1);
+});
+
+test('2台で同じ回を完了しても、次の回は重複しない', () => {
+  const merged = L.merge(finish(weekly()), finish(weekly(), NOON + 5000));
+  assert.deepEqual(merged.tasks.map((t) => t.id).sort(), ['a', 'a@2027-01-06']);
+});
+
+test('繰り返しの保存・書き出しと、壊れた値の扱い', () => {
+  const repeat = (value, due = '2027-01-31') => state({ tasks: [full('a', 1, { due, repeat: value })] }).tasks[0].repeat;
+  assert.deepEqual(repeat({ every: 'month' }), { every: 'month', day: 31 });
+  assert.deepEqual(repeat({ every: 'month', day: 31 }, '2027-02-28'), { every: 'month', day: 31 });
+  assert.deepEqual(repeat({ every: 'day', day: 3 }), { every: 'day' });
+  for (const bad of [undefined, 'day', { every: 'year' }]) assert.equal(repeat(bad), null);
+  assert.equal(repeat({ every: 'day' }, ''), null);
+  assert.deepEqual(L.backup(weekly()).tasks[0].repeat, { every: 'week' });
+});
+
+test('毎日のやることは、当日になるまで待つ', () => {
+  const daily = task('a', { due: '2026-12-31', repeat: { every: 'day' } });
+  assert.equal(L.isWaiting(daily, '2026-12-30'), true);
+  assert.equal(L.isWaiting(daily, '2026-12-31'), false);
+  assert.equal(L.isWaiting({ ...daily, repeat: { every: 'week' } }, '2026-12-30'), false);
+});

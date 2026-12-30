@@ -181,10 +181,11 @@ dialog h2 { margin-bottom: 16px; font-size: 1.25rem; }
 .field em { margin-left: 4px; color: #a3160c; font-size: .75rem; font-style: normal; }
 input:not([type="radio"], [type="checkbox"]), textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid #8fa0b2; border-radius: 10px; background: #fff; font-size: 1rem; }
 textarea { display: block; resize: vertical; }
-select { min-height: 44px; padding: 8px 12px; border: 1px solid #8fa0b2; border-radius: 10px; background: #fff; font-size: 1rem; }
+select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid #8fa0b2; border-radius: 10px; background: #fff; font-size: 1rem; }
 ::placeholder { color: #67788a; opacity: 1; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .field-pair > * { min-width: 0; }
+.repeat-note { margin: -8px 0 16px; }
 .inline-add { display: flex; gap: 8px; margin-top: 10px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .label-list { margin-bottom: 20px; border-top: 1px solid var(--line); }
