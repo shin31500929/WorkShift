@@ -10,6 +10,7 @@
     ['#2f6fde', '青'], ['#0f8a7e', '青緑'], ['#4b8b1d', '緑'],
     ['#a8730a', '黄土'], ['#7a52c7', '紫'], ['#5b6b7d', '灰'],
   ];
+  const REPEATS = { day: '毎日', week: '毎週', month: '毎月' };
   const DEFAULT_LABELS = [
     { id: L.DONE, name: '完了', color: '#4b8b1d' },
     { id: 'important', name: '重要', color: '#a8730a' },
@@ -97,18 +98,24 @@
     }, `「${task.title}」に手をつけました`);
   }
 
+  /** タスクを書き換え、繰り返しなら次の回も用意する。next は新しくできた次の回 */
+  function applyTask(before, after) {
+    const known = state.tasks.some((t) => t.id === after.id);
+    const base = known ? replaceTask(after.id, after) : [...state.tasks, after];
+    const tasks = L.followRepeat(base, before, after, today(), Date.now());
+    return { tasks, next: tasks.length > base.length ? tasks[tasks.length - 1] : null };
+  }
+  const nextText = (next) => (next ? `。次は${dateText(next.due)}です` : '');
+
   function toggleDone(task) {
     if (L.isDone(task)) {
-      commitWithUndo({
-        ...state,
-        tasks: replaceTask(task.id, { labels: task.labels.filter((l) => l !== L.DONE), doneAt: null }),
-      }, `「${task.title}」を未完了に戻しました`);
+      const { tasks } = applyTask(task, { ...task, labels: task.labels.filter((l) => l !== L.DONE), doneAt: null });
+      commitWithUndo({ ...state, tasks }, `「${task.title}」を未完了に戻しました`);
     } else {
-      commitWithUndo({
-        ...state,
-        tasks: replaceTask(task.id, { labels: [...task.labels, L.DONE], doneAt: Date.now(), ...L.careTask(task, today()) }),
-        bee: L.careBee(state.bee, today()),
-      }, `「${task.title}」を完了しました`);
+      const { tasks, next } = applyTask(task,
+        { ...task, labels: [...task.labels, L.DONE], doneAt: Date.now(), ...L.careTask(task, today()) });
+      commitWithUndo({ ...state, tasks, bee: L.careBee(state.bee, today()) },
+        `「${task.title}」を完了しました${nextText(next)}`);
     }
   }
 
@@ -254,6 +261,7 @@
           task.scope ? h('div', {}, h('dt', {}, '範囲'), h('dd', {}, task.scope)) : null,
           task.place ? h('div', {}, h('dt', {}, '提出場所'), h('dd', {}, placeNode(task.place))) : null) : null,
         h('div', { class: 'task-foot' },
+          task.repeat ? h('span', {}, `↻ ${REPEATS[task.repeat.every]}`) : null,
           labels.map((l) => h('span', { class: 'tag', style: { '--c': l.color } }, l.name)),
           h('span', { class: 'care' },
             done ? h('span', {}, `${dateText(L.doneDay(task))}に完了`) : null,
@@ -284,12 +292,14 @@
     render();
   }
 
+  const stopText = (tasks) => (tasks.some((t) => t.repeat && !L.isDone(t)) ? '繰り返しの次の回も出なくなります。' : '');
+
   function deleteSelected() {
     const targets = state.tasks.filter((t) => view.selected.includes(t.id));
     const ids = targets.map((t) => t.id);
     const rest = targets.length - 3;
     const names = targets.slice(0, 3).map((t) => `「${t.title}」`).join('') + (rest > 0 ? `ほか${rest}件` : '');
-    confirmDelete(`${targets.length}件のやることを削除しますか？`, `${names}を削除します。`, () => {
+    confirmDelete(`${targets.length}件のやることを削除しますか？`, `${names}を削除します。${stopText(targets)}`, () => {
       view.selecting = false;
       commitWithUndo({ ...state, tasks: state.tasks.filter((t) => !ids.includes(t.id)) },
         `${targets.length}件のやることを削除しました`);
@@ -331,10 +341,13 @@
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: clearFilter }, '絞り込みを解除'));
   }
 
-  function renderList(tasks) {
+  function renderList(all) {
+    const tasks = all.filter((task) => !L.isWaiting(task, today()));
+    const waiting = all.length - tasks.length;
     $(`panel-${view.tab}`).replaceChildren(
       selectBar(tasks),
-      tasks.length ? h('ul', { class: 'tasks' }, tasks.map(taskCard)) : emptyMessage());
+      tasks.length ? h('ul', { class: 'tasks' }, tasks.map(taskCard)) : emptyMessage(),
+      waiting ? h('p', { class: 'day-empty' }, `毎日のやることの次の回が${waiting}件あります。当日になるとここに出ます。`) : '');
   }
 
   function moveMonth(delta) {
@@ -465,6 +478,8 @@
       form.elements[name].setCustomValidity('');
     }
     if (due) form.elements.due.value = due;
+    form.elements.repeat.value = task && task.repeat ? task.repeat.every : '';
+    renderRepeatNote();
     picked = task ? [...task.labels] : [];
     $('task-heading').textContent = task ? 'やることを編集' : 'やることを追加';
     $('task-submit').textContent = task ? '保存' : '追加';
@@ -474,7 +489,33 @@
     form.elements.title.focus();
   }
 
-  for (const name of ['title', 'content']) {
+  /** 毎月の繰り返しの日。期限を変えていなければ、31日などの元の日を引き継ぐ */
+  function formRepeat() {
+    const every = form.elements.repeat.value;
+    const due = form.elements.due.value;
+    if (!every || !due) return null;
+    if (every !== 'month') return { every };
+    const kept = editing && editing.due === due && editing.repeat && editing.repeat.day;
+    return { every, day: kept || Number(due.slice(8)) };
+  }
+
+  function renderRepeatNote() {
+    const repeat = formRepeat();
+    $('repeat-note').hidden = !repeat;
+    if (!repeat) return;
+    const { due } = form.elements;
+    const when = { day: '毎日', week: `毎週${WEEK[new Date(`${due.value}T00:00`).getDay()]}曜日`, month: `毎月${repeat.day}日` }[repeat.every];
+    const short = repeat.day > 28 ? 'その日がない月は末日にします。' : '';
+    $('repeat-note').textContent = `${when}が期限です。完了にすると、次の回が自動で出ます。${short}`;
+  }
+  form.elements.repeat.addEventListener('change', () => {
+    if (form.elements.repeat.value && !form.elements.due.value) form.elements.due.value = today();
+    form.elements.due.setCustomValidity('');
+    renderRepeatNote();
+  });
+  form.elements.due.addEventListener('input', renderRepeatNote);
+
+  for (const name of ['title', 'content', 'due']) {
     form.elements[name].addEventListener('input', (e) => e.target.setCustomValidity(''));
   }
 
@@ -505,24 +546,26 @@
         return;
       }
     }
+    if (form.elements.repeat.value && !values.due) {
+      form.elements.due.setCustomValidity('繰り返すときは期限を入れてください');
+      form.reportValidity();
+      return;
+    }
     let doneAt = null;
     if (picked.includes(L.DONE)) doneAt = editing && L.isDone(editing) ? editing.doneAt : Date.now();
-    const patch = { ...values, labels: picked, doneAt, ...L.careTask(editing || { touched: today() }, today()) };
-    const tasks = editing
-      ? (state.tasks.some((t) => t.id === editing.id)
-        ? replaceTask(editing.id, patch)
-        : [...state.tasks, { ...editing, ...patch }]) // 編集中に別の端末で削除されていた場合
-      : [...state.tasks, { id: newId(), createdAt: Date.now(), ...patch }];
+    const patch = { ...values, repeat: formRepeat(), labels: picked, doneAt, ...L.careTask(editing || { touched: today() }, today()) };
+    // 編集中に別の端末で削除されていた場合は、追加し直す
+    const { tasks, next } = applyTask(editing, { ...(editing || { id: newId(), createdAt: Date.now() }), ...patch });
     $('task-dialog').close();
     commitWithUndo({ ...state, tasks, bee: L.careBee(state.bee, today()) },
-      editing ? `「${values.title}」を保存しました` : `「${values.title}」を追加しました`);
+      `「${values.title}」を${editing ? '保存' : '追加'}しました${nextText(next)}`);
     // 通知の許可は、期限を付けた直後にだけ求める
     if (values.due) sync.ensurePush(true).catch(console.error);
   });
 
   $('task-delete').addEventListener('click', () => {
     const task = editing;
-    confirmDelete('やることを削除しますか？', `「${task.title}」を削除します。`, () => {
+    confirmDelete('やることを削除しますか？', `「${task.title}」を削除します。${stopText([task])}`, () => {
       $('task-dialog').close();
       commitWithUndo({ ...state, tasks: state.tasks.filter((t) => t.id !== task.id) }, `「${task.title}」を削除しました`);
     });

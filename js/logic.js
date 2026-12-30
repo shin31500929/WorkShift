@@ -100,6 +100,51 @@
     return Array.from({ length: cells }, (_, i) => dayKey(new Date(year, month, 1 - lead + i)));
   }
 
+  // ---- 繰り返し ----
+
+  /** 次の期限。前の期限より後で、今日以降のいちばん早い日。さぼった分はためずに飛ばす */
+  function nextDue(due, repeat, today) {
+    if (repeat.every !== 'month') {
+      const step = repeat.every === 'week' ? 7 : 1;
+      const steps = Math.max(1, Math.ceil(daysBetween(due, today) / step));
+      return new Date((dayNumber(due) + steps * step) * 86400000).toISOString().slice(0, 10);
+    }
+    const [y, m] = due.split('-').map(Number);
+    for (let i = 0; ; i += 1) {
+      // 31日の繰り返しは、短い月ではその月の末日にし、次の長い月で31日に戻す
+      const last = new Date(y, m + i + 1, 0).getDate();
+      const next = dayKey(new Date(y, m + i, Math.min(repeat.day, last)));
+      if (next >= today) return next;
+    }
+  }
+
+  /** 完了したタスクの次の回。同じ回は同じ id になるので、2台で完了しても重複しない */
+  function nextTask(task, today, now) {
+    const due = nextDue(task.due, task.repeat, today);
+    return {
+      ...task, id: `${task.id.split('@')[0]}@${due}`, due, labels: task.labels.filter((id) => id !== DONE),
+      touched: today, createdAt: now, doneAt: null, bee: null,
+    };
+  }
+
+  /** before から after への変更で、完了したら次の回を足し、完了を取り消したら手つかずの次の回を消す */
+  function followRepeat(tasks, before, after, today, now) {
+    const ended = (t) => Boolean(t && t.repeat && isDone(t));
+    if (ended(after) && !ended(before)) {
+      const next = nextTask(after, today, now);
+      return tasks.some((t) => t.id === next.id) ? tasks : [...tasks, next];
+    }
+    if (ended(before) && !isDone(after)) {
+      const next = nextTask(before, doneDay(before), 0);
+      const key = (t) => JSON.stringify([t.id, t.title, t.content, t.scope, t.place, t.labels, t.repeat, t.touched]);
+      return tasks.filter((t) => isDone(t) || key(t) !== key(next));
+    }
+    return tasks;
+  }
+
+  /** 毎日のやることの明日以降の分。当日になるまでリストには出さない */
+  const isWaiting = (task, today) => Boolean(task.repeat) && task.repeat.every === 'day' && !isDone(task) && task.due > today;
+
   // ---- 保存データの検証・変更時刻・結合（バックアップと同期で使う） ----
 
   const TOMBSTONE_MS = 180 * 86400000;
@@ -113,6 +158,13 @@
   function cleanBee(bee) {
     if (!isObject(bee) || !(bee.level >= 1 && bee.level <= MAX_LEVEL)) return null;
     return { level: Math.round(bee.level), day: isDay(bee.day) ? bee.day : null };
+  }
+
+  function cleanRepeat(repeat, due) {
+    if (!isObject(repeat) || !isDay(due) || !['day', 'week', 'month'].includes(repeat.every)) return null;
+    if (repeat.every !== 'month') return { every: repeat.every };
+    const { day } = repeat;
+    return { every: 'month', day: Number.isInteger(day) && day >= 1 && day <= 31 ? day : Number(due.slice(8)) };
   }
 
   function uniqueById(list) {
@@ -139,6 +191,7 @@
       scope: text(t.scope, 200),
       place: text(t.place, 500),
       due: isDay(t.due) ? t.due : '',
+      repeat: cleanRepeat(t.repeat, t.due),
       labels: Array.isArray(t.labels) ? [...new Set(t.labels)].filter((id) => known.has(id)) : [],
       touched: isDay(t.touched) ? t.touched : dayKey(new Date(time(t.createdAt) || Date.now())),
       createdAt: time(t.createdAt),
@@ -220,6 +273,7 @@
   }
 
   const api = {
+    nextDue, followRepeat, isWaiting,
     normalize, stamp, merge, backup, restore,
     DONE, MAX_LEVEL, WILT_DAYS, dayKey, daysBetween, heat, dueText,
     beeLevel, careBee, isDone, taskBeeLevel, careTask, doneDay, doneTasks, visibleTasks, monthDays,
